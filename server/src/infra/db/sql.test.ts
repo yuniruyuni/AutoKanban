@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { sql } from "./sql";
+import { finalize, sql } from "./sql";
 
 // ============================================
 // sql tagged template literal
@@ -143,5 +143,14 @@ describe("sql.empty()", () => {
 	test("can be used as WHERE clause", () => {
 		const frag = sql`SELECT * FROM tasks WHERE ${sql.empty()}`;
 		expect(frag.query).toBe("SELECT * FROM tasks WHERE 1=1");
+	});
+});
+
+test("binds plain JSON and preserves literal and JSONB question marks", () => {
+	const value = { query: "data", params: [] };
+	const columns = sql.join([sql`${value}`, sql`doc ? ${"key"}`], ", ");
+	expect(finalize(sql`SELECT '?', ${columns}, ${sql.list([1, 2])}`)).toEqual({
+		query: "SELECT '?', $1, doc ? $2, $3, $4",
+		params: [value, "key", 1, 2],
 	});
 });

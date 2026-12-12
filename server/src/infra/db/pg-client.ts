@@ -1,7 +1,7 @@
 // @specre 01KPPZWHXYJQ6KJBGSCWD8NMKG
 import pg, { type PoolClient, type QueryResultRow } from "pg";
 import type { Database } from "./database";
-import type { SQLFragment } from "./sql";
+import { finalize, type SQLFragment } from "./sql";
 
 type Queryable = pg.Pool | PoolClient;
 
@@ -81,18 +81,4 @@ export class PgDatabase implements Database {
 	}
 }
 
-/**
- * Convert `?` placeholders to PostgreSQL `$1, $2, ...` numbered placeholders.
- * This allows the sql tagged template builder to remain unchanged.
- */
-export function finalize(fragment: SQLFragment): {
-	query: string;
-	params: unknown[];
-} {
-	let index = 0;
-	const query = fragment.query.replace(/\?/g, () => {
-		index++;
-		return `$${index}`;
-	});
-	return { query, params: fragment.params };
-}
+export { finalize };

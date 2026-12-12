@@ -50,7 +50,7 @@ export async function startServer(params: StartServerParams) {
 		"/trpc/*",
 		trpcServer<AppRouter>({
 			router: appRouter,
-			createContext: () => ctx,
+			createContext: () => ({ ...ctx, now: new Date() }),
 		}),
 	);
 

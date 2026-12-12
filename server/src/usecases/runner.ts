@@ -114,7 +114,7 @@ export function usecase<
 
 				// read → process → write (transaction scope depends on steps)
 				if (def.write) {
-					state = await ctx.db.transaction(async (tx) => {
+					state = await runWriteTransaction(ctx.db, async (tx) => {
 						return executeDbSteps(
 							ctx,
 							def,
@@ -153,7 +153,7 @@ export function usecase<
 				// finish (new transaction, DB write only)
 				const { finish } = def;
 				if (finish) {
-					state = await ctx.db.transaction(async (tx) => {
+					state = await runWriteTransaction(ctx.db, async (tx) => {
 						const finishCtx: FinishContext = {
 							now: ctx.now,
 							logger: ctx.logger,
@@ -217,4 +217,28 @@ function executeDbSteps<TPre, TRead, TProcess, TWrite, TPost, TFinish, TResult>(
 		}
 		return s;
 	})();
+}
+
+// DB 層は正常 return を COMMIT する。業務上の Fail は境界内でのみ例外に変換し、
+// ROLLBACK 完了後に元の Fail を返す。DB 自体の例外は上位で扱う。
+class Rollback extends Error {
+	constructor(readonly failure: Fail) {
+		super("Usecase failed");
+	}
+}
+
+async function runWriteTransaction(
+	db: Context["db"],
+	run: (tx: Context["db"]) => Promise<unknown>,
+): Promise<unknown> {
+	try {
+		return await db.transaction(async (tx) => {
+			const value = await run(tx);
+			if (isFail(value)) throw new Rollback(value);
+			return value;
+		});
+	} catch (error) {
+		if (error instanceof Rollback) return error.failure;
+		throw error;
+	}
 }
