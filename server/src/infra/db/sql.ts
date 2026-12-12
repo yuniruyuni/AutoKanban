@@ -1,93 +1,87 @@
 // @specre 01KPPZWHXS4NJSCB1ZVD88TRP4
-// ============================================
-// SQL Builder (Tagged Template Literal)
-// ============================================
+// parts の境界だけがバインド位置。SQL 本文中の ? は演算子や文字列として保持する。
+const parts = Symbol("SQLFragment");
 
 export interface SQLFragment {
+	readonly [parts]?: readonly string[];
 	readonly query: string;
 	readonly params: unknown[];
+}
+
+function make(chunks: string[], params: unknown[]): SQLFragment {
+	return { [parts]: chunks, query: chunks.join("?"), params };
+}
+
+function append(chunks: string[], params: unknown[], fragment: SQLFragment) {
+	const nested = fragment[parts];
+	if (!nested) throw new TypeError("Use sql to construct nested fragments");
+	chunks[chunks.length - 1] += nested[0];
+	for (const chunk of nested.slice(1)) chunks.push(chunk);
+	for (const param of fragment.params) params.push(param);
+}
+
+export function finalize(fragment: SQLFragment) {
+	// 既存の db.query*({query, params}) 専用。タグの値はここで展開しない。
+	if (!fragment[parts] && !fragment.query.includes("?")) {
+		return { query: fragment.query, params: fragment.params };
+	}
+	const chunks =
+		fragment[parts] ??
+		(fragment.params.length ? fragment.query.split("?") : [fragment.query]);
+	if (chunks.length !== fragment.params.length + 1) {
+		throw new TypeError("SQL parameter count mismatch");
+	}
+	const query = chunks
+		.map((chunk, i) => (i === 0 ? chunk : `$${i}${chunk}`))
+		.join("");
+	return { query, params: fragment.params };
 }
 
 export function sql(
 	strings: TemplateStringsArray,
 	...values: unknown[]
 ): SQLFragment {
-	const queryParts: string[] = [];
+	const chunks = [strings[0]];
 	const params: unknown[] = [];
-
-	for (let i = 0; i < strings.length; i++) {
-		queryParts.push(strings[i]);
-
-		if (i < values.length) {
-			const value = values[i];
-
-			if (isFragment(value)) {
-				// Nested fragment - inline query, collect params
-				queryParts.push(value.query);
-				params.push(...value.params);
-			} else {
-				// Regular value - placeholder
-				queryParts.push("?");
-				params.push(value);
-			}
+	for (const [i, value] of values.entries()) {
+		if (typeof value === "object" && value !== null && parts in value) {
+			const fragment = value as SQLFragment;
+			append(chunks, params, fragment);
+		} else {
+			params.push(value);
+			chunks.push("");
 		}
+		chunks[chunks.length - 1] += strings[i + 1];
 	}
-
-	return {
-		query: queryParts.join(""),
-		params,
-	};
+	return make(chunks, params);
 }
-
-function isFragment(value: unknown): value is SQLFragment {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		"query" in value &&
-		"params" in value
-	);
-}
-
-// ============================================
-// SQL Utilities
-// ============================================
 
 export namespace sql {
+	// separator と raw には信頼できる SQL 構文だけを渡す。
 	export function join(
 		fragments: SQLFragment[],
 		separator: string,
 	): SQLFragment {
-		if (fragments.length === 0) {
-			return { query: "", params: [] };
-		}
-
-		const queries: string[] = [];
+		const chunks = [""];
 		const params: unknown[] = [];
-
-		for (const fragment of fragments) {
-			queries.push(fragment.query);
-			params.push(...fragment.params);
+		for (const [i, fragment] of fragments.entries()) {
+			if (i) chunks[chunks.length - 1] += separator;
+			append(chunks, params, fragment);
 		}
-
-		return {
-			query: queries.join(separator),
-			params,
-		};
+		return make(chunks, params);
 	}
 
 	export function raw(query: string): SQLFragment {
-		return { query, params: [] };
+		return make([query], []);
 	}
 
 	export function list(values: unknown[]): SQLFragment {
-		const placeholders = values.map(() => "?").join(", ");
-		return {
-			query: placeholders,
-			params: values,
-		};
+		const chunks = Array<string>(values.length + 1).fill(", ");
+		chunks[0] = chunks[values.length] = "";
+		return make(chunks, [...values]);
 	}
 
 	export function empty(): SQLFragment {
-		return { query: "1=1", params: [] };
+		return raw("1=1");
 	}
 }
